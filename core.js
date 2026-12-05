@@ -28,6 +28,15 @@ const IDB = {
 };
 const urlCache = {};
 async function imgURL(k) { if (!k) return ''; if (urlCache[k]) return urlCache[k]; const b = await IDB.get(k); if (!b) return ''; return (urlCache[k] = URL.createObjectURL(b)); }
+// Chọn file: ô chọn phải nằm trong trang, nếu không Safari trên iPhone có thể không báo lại ảnh đã chọn
+function pickFile(accept, cb) {
+  document.querySelectorAll('input.pick').forEach(x => x.remove());
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = accept; inp.className = 'pick';
+  inp.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0';
+  document.body.append(inp);
+  inp.addEventListener('change', async () => { const f = inp.files && inp.files[0]; if (f) { try { await cb(f); } catch (e) { console.error(e); toast('Không mở được file này'); } } inp.remove(); });
+  inp.click();
+}
 function shrink(file, max = 1400, q = .85) {
   return new Promise((res, rej) => {
     const img = new Image();

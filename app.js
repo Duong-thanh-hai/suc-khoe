@@ -221,15 +221,13 @@ A.backup = async () => {
   toast('Đã tạo file sao lưu');
 };
 A.restore = () => {
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'application/json,.json';
-  inp.onchange = async () => {
+  pickFile('application/json,.json', async file => {
     try {
-      const d = JSON.parse(await inp.files[0].text()); if (d.app !== 'khoe') throw 0;
+      const d = JSON.parse(await file.text()); if (d.app !== 'khoe') throw 0;
       for (const [k, u] of Object.entries(d.imgs || {})) await IDB.put(k, await (await fetch(u)).blob());
       S = d.S; ensure(); save(); closeSheet(true); render(); toast('Đã khôi phục dữ liệu');
     } catch (e) { toast('File không đúng định dạng sao lưu'); }
-  };
-  inp.click();
+  });
 };
 A.wipe = () => confirmBox('Xoá toàn bộ dữ liệu trên máy này? Không thể hoàn tác.', async () => {
   const imgs = await IDB.all(); for (const k of Object.keys(imgs)) await IDB.del(k);

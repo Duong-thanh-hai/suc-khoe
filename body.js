@@ -160,10 +160,10 @@ A.addInbody = () => {
 A.editInbody = el => { const x = S.inbody.find(i => i.id === el.dataset.x); IBD = JSON.parse(JSON.stringify(x)); IBD.unsure = {}; IBD.edit = true; sheet(''); ibForm(); };
 A.ibManual = () => { IBD.reading = false; ibForm(); };
 A.ibPhoto = () => {
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
-  inp.onchange = async () => {
-    const f = inp.files[0]; if (!f) return;
-    const blob = await shrink(f, 1800, .85); IBD.blob = blob;
+  pickFile('image/*', async f => {
+    sheetBody(`<h3>Đang mở ảnh…</h3>`);
+    let blob; try { blob = await shrink(f, 1800, .85); } catch (e) { toast('Không mở được ảnh này – thử chọn ảnh khác'); return A.addInbody(); }
+    IBD.blob = blob;
     const url = URL.createObjectURL(blob);
     sheetBody(`<h3>Đang đọc số trên ảnh…</h3><div style="position:relative;border-radius:18px;overflow:hidden;background:#222"><img src="${url}" style="width:100%;display:block;opacity:.85"><div class="scanline"></div></div>
      <div class="card" style="margin-top:12px"><div class="row"><b style="font-size:15px" id="ocrst">Đang chuẩn bị…</b><b class="green" id="ocrpct">0%</b></div><div class="prog-line"><i id="ocrbar" style="width:0%"></i></div><div class="small muted" id="ocrnote" style="margin-top:8px">Lần đầu cần tải bộ đọc chữ (~7 MB), các lần sau chạy ngay, không cần mạng.</div></div>
@@ -174,8 +174,7 @@ A.ibPhoto = () => {
       if (!IBD.reading) return; parseIB(text); ibForm();
     } catch (e) { console.error(e); if (!IBD.reading) return; toast(e.message === 'timeout' ? 'Đọc quá lâu – hãy nhập tay' : 'Không đọc được ảnh – hãy nhập tay'); ibForm(); }
     finally { IBD.reading = false; }
-  };
-  inp.click();
+  });
 };
 function loadScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.append(s); }); }
 async function ocr(file) {
@@ -316,9 +315,7 @@ function photoView() {
   <div class="small muted" style="text-align:center">Ảnh chỉ lưu trong máy của bạn, không gửi đi đâu.</div>`;
 }
 A.addPhoto = () => {
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
-  inp.onchange = async () => { const f = inp.files[0]; if (!f) return; const b = await shrink(f, 1400, .85); const key = 'ph-' + uid(); await IDB.put(key, b); S.photos.push({ key, date: today(), w: curWeight() }); save(); render(); toast('Đã lưu ảnh'); };
-  inp.click();
+  pickFile('image/*', async f => { const b = await shrink(f, 1400, .85); const key = 'ph-' + uid(); await IDB.put(key, b); S.photos.push({ key, date: today(), w: curWeight() }); save(); render(); toast('Đã lưu ảnh'); });
 };
 A.photoOpen = async el => { const u = await imgURL(el.dataset.x); const p = S.photos.find(x => x.key === el.dataset.x); sheet(`<img src="${u}" style="width:100%;border-radius:16px"><div class="row" style="margin:12px 0"><b>${sd(p.date)}/${pdate(p.date).getFullYear()}</b><span class="muted">${p.w ? fmt1(p.w) + ' kg' : ''}</span></div><button class="btn danger" data-a="photoDel" data-x="${p.key}">Xoá ảnh</button>`); };
 A.photoDel = el => { const k = el.dataset.x; confirmBox('Xoá ảnh này?', async () => { await IDB.del(k); S.photos = S.photos.filter(x => x.key !== k); save(); render(); }, 'Xoá', true); };
