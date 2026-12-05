@@ -158,54 +158,124 @@ A.addInbody = () => {
   <div class="tip">Chụp thẳng, đủ sáng, cả tờ giấy nằm trong khung. App đọc số ngay trên máy, ảnh không gửi đi đâu. Lần đầu dùng cần có mạng để tải bộ đọc chữ (~5 MB).</div></div>`);
 };
 A.editInbody = el => { const x = S.inbody.find(i => i.id === el.dataset.x); IBD = JSON.parse(JSON.stringify(x)); IBD.unsure = {}; IBD.edit = true; sheet(''); ibForm(); };
-A.ibManual = () => ibForm();
+A.ibManual = () => { IBD.reading = false; ibForm(); };
 A.ibPhoto = () => {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
   inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return;
-    const blob = await shrink(f, 2200, .9); IBD.blob = blob;
+    const blob = await shrink(f, 1800, .85); IBD.blob = blob;
     const url = URL.createObjectURL(blob);
     sheetBody(`<h3>Đang đọc số trên ảnh…</h3><div style="position:relative;border-radius:18px;overflow:hidden;background:#222"><img src="${url}" style="width:100%;display:block;opacity:.85"><div class="scanline"></div></div>
-     <div class="card" style="margin-top:12px"><div class="row"><b style="font-size:15px" id="ocrst">Đang chuẩn bị…</b><b class="green" id="ocrpct">0%</b></div><div class="prog-line"><i id="ocrbar" style="width:0%"></i></div></div>`);
-    try { const text = await ocr(blob); parseIB(text); ibForm(); }
-    catch (e) { console.error(e); toast('Không đọc được ảnh – hãy nhập tay'); ibForm(); }
+     <div class="card" style="margin-top:12px"><div class="row"><b style="font-size:15px" id="ocrst">Đang chuẩn bị…</b><b class="green" id="ocrpct">0%</b></div><div class="prog-line"><i id="ocrbar" style="width:0%"></i></div><div class="small muted" id="ocrnote" style="margin-top:8px">Lần đầu cần tải bộ đọc chữ (~7 MB), các lần sau chạy ngay, không cần mạng.</div></div>
+     <button class="btn ghost" style="margin-top:12px" data-a="ibManual">Bỏ qua, nhập tay</button>`);
+    IBD.reading = true;
+    try {
+      const text = await Promise.race([ocr(f), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 180000))]);
+      if (!IBD.reading) return; parseIB(text); ibForm();
+    } catch (e) { console.error(e); if (!IBD.reading) return; toast(e.message === 'timeout' ? 'Đọc quá lâu – hãy nhập tay' : 'Không đọc được ảnh – hãy nhập tay'); ibForm(); }
+    finally { IBD.reading = false; }
   };
   inp.click();
 };
 function loadScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.append(s); }); }
-async function ocr(blob) {
+async function ocr(file) {
   const st = t => { const e = $('#ocrst'); if (e) e.textContent = t; };
   const pc = v => { const a = $('#ocrpct'), b = $('#ocrbar'); if (a) a.textContent = Math.round(v * 100) + '%'; if (b) b.style.width = v * 100 + '%'; };
+  const abs = p => new URL(p, location.href).href;
   st('Đang tải bộ đọc chữ…');
-  await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
-  const worker = await Tesseract.createWorker('eng', 1, { logger: m => { if (m.status === 'recognizing text') { st('Đang đọc số…'); pc(m.progress); } else if (m.status) st('Đang chuẩn bị…'); } });
-  const img = await prepImg(blob);
-  const { data } = await worker.recognize(img); await worker.terminate();
-  return data.text;
+  await loadScript('ocr/tesseract.min.js');
+  // tiến độ chung: tải lõi 0–30%, tải dữ liệu chữ 30–55%, đọc 55–100%
+  const stage = { 'loading tesseract core': [0, .3, 'Đang tải bộ đọc chữ…'], 'loading language traineddata': [.3, .25, 'Đang tải dữ liệu chữ…'], 'initializing api': [.55, 0, 'Đang khởi động…'], 'recognizing text': [.55, .45, 'Đang đọc số…'] };
+  const worker = await Tesseract.createWorker('eng', 1, {
+    workerPath: abs('ocr/worker.min.js'), corePath: abs('ocr'), langPath: abs('ocr'), workerBlobURL: false,
+    logger: m => { const g = stage[m.status]; if (g) { st(g[2]); pc(g[0] + g[1] * (m.progress || 0)); } }
+  });
+  try {
+    const img = await prepImg(file);
+    const { data } = await worker.recognize(img);
+    pc(1); return data.text;
+  } finally { worker.terminate(); }
 }
-function prepImg(blob) { // trắng đen + tăng tương phản cho dễ đọc
-  return new Promise(res => { const im = new Image(); im.onload = () => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, c.width, c.height), p = d.data; for (let i = 0; i < p.length; i += 4) { let g = .299 * p[i] + .587 * p[i + 1] + .114 * p[i + 2]; g = clamp((g - 128) * 1.6 + 128, 0, 255); p[i] = p[i + 1] = p[i + 2] = g; } x.putImageData(d, 0, 0); res(c); }; im.src = URL.createObjectURL(blob); });
+// Ảnh → xám, phóng cho chữ đủ to (cạnh dài ~2800px), kéo giãn độ sáng nhẹ
+async function prepImg(file) {
+  const url = URL.createObjectURL(file);
+  const im = new Image(); im.src = url; await im.decode(); URL.revokeObjectURL(url);
+  const k = 2800 / Math.max(im.naturalWidth, im.naturalHeight);
+  const c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+  const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, c.width, c.height);
+  const d = x.getImageData(0, 0, c.width, c.height), p = d.data, h = new Uint32Array(256), n = p.length / 4;
+  for (let i = 0; i < p.length; i += 4) { const g = (.299 * p[i] + .587 * p[i + 1] + .114 * p[i + 2]) | 0; p[i] = g; h[g]++; }
+  let lo = 0, hi = 255, s = 0; while (lo < 255 && (s += h[lo]) < n * .01) lo++; s = 0; while (hi > 0 && (s += h[hi]) < n * .05) hi--;
+  const sc = 255 / Math.max(40, hi - lo);
+  for (let i = 0; i < p.length; i += 4) { const g = clamp((p[i] - lo) * sc, 0, 255); p[i] = p[i + 1] = p[i + 2] = g; }
+  x.putImageData(d, 0, 0); return c;
 }
+// Lấy số trên tờ InBody: bỏ khoảng chuẩn "(54.1~73.1)", vạch thang đo, rồi chọn số hợp lý nhất
+// chữ đứng trước/sau từ khoá cho biết đây không phải số cần lấy (vd. "Target Weight", "Weight Control", "Fat Free Mass")
+const IBPRE = /(target|ideal|standard|lean|free|loan|history|of)\s*$/, IBPOST = /^\s*(control|evaluation|eval|is an|under)/;
+const IBCUT = /target|control|lean mass|fat free|evaluation|weight|protein|mineral|visceral|bmi|pbf|score|basal|water|level/;
+const IBDEC = { w: 1, smm: 1, bfm: 1, pbf: 1, tbw: 1, ffm: 1 };
+function ibNums(s) {
+  s = s.replace(/\([^)]*\d[^)]*\)/g, ' ').replace(/\d+(?:\.\d+)?\s*[~\-–]\s*\d+(?:\.\d+)?/g, ' ').replace(/low\s*\d+\s*high/g, ' ');
+  return (s.match(/\d{1,4}(?:\.\d{1,2})?/g) || []);
+}
+let ibCand = {};
 function parseIB(text) {
-  const lines = text.split('\n').map(l => norm(l)).filter(Boolean);
+  ibCand = {};
   IBD.raw = text;
-  for (const [f, , , lo, hi, keys] of IBF) {
-    let val = null;
-    outer: for (const key of keys) for (let i = 0; i < lines.length; i++) {
-      const l = lines[i]; const at = l.indexOf(key); if (at < 0) continue;
-      if (f === 'bfm' && /free/.test(l)) continue;
-      const rest = l.slice(at + key.length) + ' ' + (lines[i + 1] || '');
-      const m = rest.match(/(\d{1,4}(?:[.,]\d{1,2})?)/g);
-      if (!m) continue;
-      for (const s of m) { const v = parseFloat(s.replace(',', '.')); if (v >= lo && v <= hi) { val = v; break outer; } }
+  const lines = text.split('\n').map(l => norm(l).replace(/(\d)\s*[.,;:]\s+(\d)/g, '$1.$2').replace(/(\d)[,;](\d)/g, '$1.$2')).filter(Boolean);
+  const all = lines.join('\n');
+  const firstOk = (f, lo, hi, toks) => { for (const t of toks) { if (IBDEC[f] && !t.includes('.')) continue; if (f === 'whr' && !/\.\d\d$/.test(t)) continue; const v = parseFloat(t); if (v >= lo && v <= hi) return v; } return null; };
+  const after = (s, key) => { const r = s.slice(key.length); const m = r.slice(1).search(IBCUT); return m < 0 ? r : r.slice(0, m + 1); };
+  const pick = (f, lo, hi, keys) => {
+    const cand = [];
+    for (const key of keys) {
+      lines.forEach((l, i) => {
+        let at = -1;
+        while ((at = l.indexOf(key, at + 1)) >= 0) {
+          if (IBPRE.test(l.slice(Math.max(0, at - 12), at)) || IBPOST.test(l.slice(at + key.length))) continue;
+          const seg = after(l.slice(at), key); let toks = ibNums(seg);
+          if (!toks.length && !/\d/.test(seg) && lines[i + 1]) toks = ibNums(after(' ' + lines[i + 1], ' '));
+          const v = firstOk(f, lo, hi, toks); if (v != null) cand.push(v);
+        }
+      });
+      if (cand.length) break; // từ khoá cụ thể tìm được rồi thì không dùng từ khoá chung hơn
     }
-    if (val != null) IBD[f] = val; else IBD.unsure[f] = true;
-  }
-  // kiểm tra chéo: mỡ % ≈ khối mỡ / cân nặng
-  if (IBD.w && IBD.bfm && IBD.pbf && Math.abs(IBD.bfm / IBD.w * 100 - IBD.pbf) > 2) { IBD.unsure.pbf = IBD.unsure.bfm = true; }
-  if (IBD.w && IBD.smm && IBD.smm > IBD.w * 0.6) IBD.unsure.smm = true;
-  const dm = text.match(/(20\d\d)[.\/-](\d{1,2})[.\/-](\d{1,2})/) || text.match(/(\d{1,2})[.\/-](\d{1,2})[.\/-](20\d\d)/);
-  if (dm) { const [y, m, d] = dm[1].length === 4 ? [dm[1], dm[2], dm[3]] : [dm[3], dm[2], dm[1]]; const k = `${y}-${pad(+m)}-${pad(+d)}`; if (k <= today() && k > '2015') IBD.date = k; }
+    ibCand[f] = cand; if (!cand.length) return null;
+    const cnt = {}; cand.forEach(v => cnt[v] = (cnt[v] || 0) + 1);
+    return cand.reduce((b, v) => cnt[v] > cnt[b] ? v : b, cand[0]);
+  };
+  const got = {};
+  for (const [f, , , lo, hi, keys] of IBF) got[f] = pick(f, lo, hi, f === 'bmr' ? [...keys, 'metabolic rate'] : f === 'tbw' ? [...keys, 'body water'] : keys);
+  // điểm: "62/100 Points"
+  const sm = all.match(/(\d{2,3})[.\s]*[\/|l1i]\s*100\s*p/); if (sm && +sm[1] >= 30 && +sm[1] <= 110) got.score = +sm[1];
+  // mỡ nội tạng: "Level 14"
+  { const vs = [...all.matchAll(/l[eo]vel\s+(\d{1,2})(?![\d.])/g)].map(m => +m[1]).filter(v => v >= 1 && v <= 30), c = [...vs, ...(ibCand.vfl || [])], cnt = {};
+    c.forEach(v => cnt[v] = (cnt[v] || 0) + 1); if (c.length) got.vfl = c.reduce((b, v) => cnt[v] > cnt[b] || (cnt[v] === cnt[b] && vs.includes(v) && !vs.includes(b)) ? v : b, c[0]); }
+  // khối cơ xương: chữ "SMM" hay bị đọc thành SVN/SNM
+  if (got.smm == null) { const m = all.match(/\bs[mnv][mnv]\b[^\n]*?\b(\d{2}\.\d)\b/); if (m && +m[1] >= 8 && +m[1] <= 70) got.smm = +m[1]; }
+  // eo/hông: bỏ vạch chuẩn 0.80 / 0.90 nếu có số khác
+  { const i = lines.findIndex(l => /waist.?hip|eo ?\/ ?hong/.test(l)); if (i >= 0) { const v = lines.slice(i, i + 4).join(' ').match(/\b[01]\.\d\d\b/g) || []; const ok = v.map(Number).filter(x => x >= .6 && x <= 1.4); const real = ok.filter(x => x !== .8 && x !== .9); got.whr = real[0] ?? got.whr; } }
+  const unsure = {};
+  if (got.whr === .8 || got.whr === .9) unsure.whr = true;
+  const ffm = pick('ffm', 20, 150, ['fat free mass']);
+  if (got.w == null && ffm && got.bfm) got.w = Math.round((ffm + got.bfm) * 10) / 10;
+  if (got.w && got.bfm && got.bfm < got.w * 0.03) { got.bfm = ffm ? Math.round((got.w - ffm) * 10) / 10 : null; }
+  // % mỡ = khối mỡ / cân nặng: chọn số đọc được gần nhất, không có thì tự tính
+  if (got.w && got.bfm) {
+    const exp = got.bfm / got.w * 100;
+    const pc = lines.filter(l => /pbf|percent body fat|ti le mo|ty le mo/.test(l)).flatMap(ibNums).filter(t => t.includes('.')).map(Number).filter(v => Math.abs(v - exp) <= 1);
+    if (pc.length) got.pbf = pc[0]; else { got.pbf = Math.round(exp * 10) / 10; unsure.pbf = true; }
+  } else if (got.w && got.pbf && got.bfm == null) { got.bfm = Math.round(got.w * got.pbf / 10) / 10; unsure.bfm = true; }
+  // kiểm tra chéo
+  if (got.w && got.bfm && got.tbw && Math.abs(got.tbw / 0.732 + got.bfm - got.w) > 4) unsure.tbw = true;
+  if (got.w && ffm && got.bfm && Math.abs(ffm + got.bfm - got.w) > 1) unsure.w = unsure.bfm = true;
+  if (got.w && got.smm && (got.smm > got.w * 0.6 || got.smm < got.w * 0.2)) unsure.smm = true;
+  if (got.w && got.bmr && Math.abs(got.bmr - (370 + 21.6 * (ffm || got.w * 0.75))) > 250) unsure.bmr = true;
+  for (const [f] of IBF) { if (got[f] != null) IBD[f] = got[f]; else unsure[f] = true; }
+  IBD.unsure = unsure;
+  const dm = all.match(/(20\d\d)\s*[.\/-]\s*(\d{1,2})\s*[.\/-]\s*(\d{1,2})/) || all.match(/(\d{1,2})\s*[.\/-]\s*(\d{1,2})\s*[.\/-]\s*(20\d\d)/);
+  if (dm) { const [y, m, d] = dm[1].length === 4 ? [dm[1], dm[2], dm[3]] : [dm[3], dm[2], dm[1]]; const k = `${y}-${pad(+m)}-${pad(+d)}`; if (+m >= 1 && +m <= 12 && +d >= 1 && +d <= 31 && k <= today() && k > '2015') IBD.date = k; }
 }
 function ibForm() {
   const n = IBF.filter(([f]) => IBD[f] != null).length;
